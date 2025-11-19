@@ -1,0 +1,555 @@
+import React, { useMemo, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Dice1, Dice2, Dice3, Dice4, Dice5, Dice6, Play, Users, Bot, Sparkles, PartyPopper } from "lucide-react";
+
+/**
+ * Palisades Properties – Deluxe
+ * A glow‑up of the original NJ‑themed property game with:
+ *  - Animated square track so pieces move *around a real board* 🧭
+ *  - Polished visuals (soft gradients, shadows, color bars like classic sets)
+ *  - Easter egg: if you roll a double, a popup shouts "Adam is great!" 🎉
+ *  - More local flavor: restaurants, theaters, and landmarks around Tenafly, Cresskill, Englewood & nearby
+ *
+ * KID TIP: You can change board spaces in the `boardTiles` list below.
+ * No official Monopoly assets are used – this is an original learning project that only *looks* board‑gamey.
+ */
+
+// =========================
+// GAME DATA (20 tiles: 5 per side)
+// =========================
+
+/** Tile Types
+ *  start, property, chest, adventure, free, go_to_timeout, timeout
+ */
+
+// Color groups loosely match the vibe of classic sets, but with our own palette.
+const GROUPS = {
+  Blue: "#3b82f6",
+  Green: "#22c55e",
+  Red: "#ef4444",
+  Orange: "#f59e0b",
+  Purple: "#a855f7",
+  Cyan: "#06b6d4",
+  Forest: "#10b981",
+  Sunset: "#f43f5e",
+};
+
+const boardTiles = [
+  // Corner
+  { key: "start", label: "START", type: "start" },
+  // Top row →
+  { key: "tenafly-main", label: "Tenafly Main St.", type: "property", color: GROUPS.Blue, price: 80, baseRent: 10, group: "Blue" },
+  { key: "chest-1", label: "Neighborhood Chest", type: "chest" },
+  { key: "tenafly-diner", label: "Tenafly Classic Diner", type: "property", color: GROUPS.Orange, price: 90, baseRent: 12, group: "Orange" },
+  { key: "adventure-1", label: "Adventure Card", type: "adventure" },
+  // Corner
+  { key: "go-to-timeout", label: "Go to Time‑Out", type: "go_to_timeout" },
+  // Right column ↓
+  { key: "englewood-palisade", label: "Englewood Palisade Ave", type: "property", color: GROUPS.Red, price: 100, baseRent: 14, group: "Red" },
+  { key: "mackay-park", label: "Mackay Park (Englewood)", type: "property", color: GROUPS.Purple, price: 110, baseRent: 16, group: "Purple" },
+  { key: "englewood-theater", label: "Englewood Cinema", type: "property", color: GROUPS.Cyan, price: 120, baseRent: 18, group: "Cyan" },
+  { key: "free-parking", label: "Free Parking", type: "free" },
+  // Corner
+  { key: "timeout", label: "Time‑Out (Just visiting)", type: "timeout" },
+  // Bottom row ←
+  { key: "palisades-trail", label: "Palisades Trailhead", type: "property", color: GROUPS.Forest, price: 130, baseRent: 20, group: "Forest" },
+  { key: "chest-2", label: "Neighborhood Chest", type: "chest" },
+  { key: "cresskill-broadway", label: "Cresskill Broadway", type: "property", color: GROUPS.Green, price: 140, baseRent: 22, group: "Green" },
+  { key: "cresskill-eats", label: "Cresskill Pizza Spot", type: "property", color: GROUPS.Orange, price: 150, baseRent: 24, group: "Orange" },
+  // Corner
+  { key: "corner-park", label: "Town Square", type: "free" },
+  // Left column ↑
+  { key: "tenafly-nature", label: "Tenafly Nature Center", type: "property", color: GROUPS.Cyan, price: 160, baseRent: 26, group: "Cyan" },
+  { key: "adventure-2", label: "Adventure Card", type: "adventure" },
+  { key: "englewood-cliffs-overlook", label: "Cliffs Overlook", type: "property", color: GROUPS.Sunset, price: 170, baseRent: 28, group: "Sunset" },
+  { key: "library", label: "Englewood Library", type: "property", color: GROUPS.Purple, price: 180, baseRent: 30, group: "Purple" },
+];
+
+// Nice/helpful events
+const chestCards = [
+  { text: "Neighborhood clean‑up! Collect $20.", effect: (p) => ({ ...p, cash: p.cash + 20 }) },
+  { text: "You helped carry groceries. Collect $15.", effect: (p) => ({ ...p, cash: p.cash + 15 }) },
+  { text: "Found $10 near the bus stop. Collect $10.", effect: (p) => ({ ...p, cash: p.cash + 10 }) },
+  { text: "Snack stand! Advance to START and collect $25.", effect: (p, api) => api.advanceTo("start", 25) },
+];
+
+// Surprises
+const adventureCards = [
+  { text: "Trail day at Palisades! Pay $10 for gear.", effect: (p) => ({ ...p, cash: p.cash - 10 }) },
+  { text: "Win a local art contest! Collect $25.", effect: (p) => ({ ...p, cash: p.cash + 25 }) },
+  { text: "Bike tire popped. Pay $15.", effect: (p) => ({ ...p, cash: p.cash - 15 }) },
+  { text: "Zoom to Tenafly Nature Center.", effect: (p, api) => api.advanceTo("tenafly-nature") },
+  { text: "Go to Time‑Out. Do not pass START.", effect: (p, api) => api.goToTimeout() },
+];
+
+// =============== HELPERS
+const DICE_ICONS = [Dice1, Dice2, Dice3, Dice4, Dice5, Dice6];
+const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+const findTileIndex = (key) => boardTiles.findIndex((t) => t.key === key);
+const calcRent = (tile, level = 0) => Math.max(1, Math.round(tile.baseRent * (1 + level)));
+
+// Convert a tile index (0..N-1) to a board coordinate on a 5x5 square ring (perimeter only)
+// KID TIP: Imagine walking around a square. We number the spaces in order.
+const SIDE = 5; // tiles per side; total 20
+function indexToXY(idx) {
+  // sides: top 0..4, right 5..9, bottom 10..14, left 15..19
+  if (idx < SIDE) return { x: idx, y: 0, rot: idx === 0 ? -45 : 0 };
+  if (idx < SIDE * 2) return { x: SIDE - 1, y: idx - SIDE, rot: 90 };
+  if (idx < SIDE * 3) return { x: SIDE - 1 - (idx - SIDE * 2), y: SIDE - 1, rot: 180 };
+  const off = idx - SIDE * 3; return { x: 0, y: SIDE - 1 - off, rot: -90 };
+}
+
+// =============== TYPES
+/** @typedef {{ id: string, name: string, emoji: string, color: string, pos: number, cash: number, inTimeout: boolean, timeoutTurns: number, bankrupt: boolean, isBot?: boolean }} Player */
+/** @typedef {{ [tileKey: string]: { ownerId: string, level: number } }} OwnershipMap */
+
+// =============== MAIN APP
+export default function App() {
+  const [players, setPlayers] = useState/** @type {React.SetStateAction<Player[]>} */([]);
+  const [turn, setTurn] = useState(0);
+  const [rolling, setRolling] = useState(false);
+  const [dice, setDice] = useState([1, 1]);
+  const [log, setLog] = useState/** @type {string[]} */([]);
+  const [owned, setOwned] = useState/** @type {OwnershipMap} */({});
+  const [started, setStarted] = useState(false);
+  const [showCard, setShowCard] = useState(null /** @type {null | { kind: "chest" | "adventure", text: string }} */);
+  const [buyPrompt, setBuyPrompt] = useState(null /** @type {null | { tileIndex: number }} */);
+  const [easter, setEaster] = useState(false);
+
+  // Lobby
+  const [lobby, setLobby] = useState(
+    /** @type {{ name: string, emoji: string, color: string, isBot: boolean }[]} */ ([
+      { name: "Player 1", emoji: "🦊", color: "#2563eb", isBot: false },
+    ])
+  );
+
+  const currentPlayer = players[turn];
+  const canPlay = started && players.some((p) => !p.bankrupt);
+
+  // API used by card effects
+  const api = useMemo(() => ({
+    advanceTo: (key, bonus = 0) => {
+      const i = findTileIndex(key);
+      setPlayers((prev) => prev.map((p, idx) => {
+        if (idx !== turn) return p;
+        const crossed = (i < p.pos); // wrapped around
+        const cash = p.cash + (crossed ? 25 + bonus : bonus);
+        return { ...p, pos: i, cash };
+      }));
+    },
+    goToTimeout: () => setPlayers((prev) => prev.map((p, idx) => idx === turn ? { ...p, pos: findTileIndex("timeout"), inTimeout: true, timeoutTurns: 2 } : p)),
+  }), [turn]);
+
+  async function rollDiceAndMove() {
+    if (!canPlay || rolling) return;
+    setRolling(true);
+
+    const a = randInt(1, 6);
+    const b = randInt(1, 6);
+    setDice([a, b]);
+
+    // EASTER EGG: doubles
+    if (a === b) setEaster(true); // will show popup "Adam is great!"
+
+    // wait a beat so dice feel alive
+    await new Promise((r) => setTimeout(r, 600));
+
+    const steps = a + b;
+    setPlayers((prev) => prev.map((p, idx) => {
+      if (idx !== turn) return p;
+      const newIndex = (p.pos + steps) % boardTiles.length;
+      const passedStart = p.pos + steps >= boardTiles.length;
+      const cash = p.cash + (passedStart ? 25 : 0);
+      if (passedStart) addLog(`${p.name} passed START and collected $25.`);
+      return { ...p, pos: newIndex, cash };
+    }));
+
+    // allow token to animate before resolving tile
+    await new Promise((r) => setTimeout(r, 650));
+
+    const tileIndex = (currentPlayer?.pos ?? 0) + steps >= boardTiles.length
+      ? ((currentPlayer?.pos ?? 0) + steps) % boardTiles.length
+      : (currentPlayer?.pos ?? 0) + steps;
+    handleTile(tileIndex);
+
+    setRolling(false);
+  }
+
+  function addLog(msg) { setLog((prev) => [msg, ...prev].slice(0, 60)); }
+
+  function endTurn() {
+    let next = (turn + 1) % players.length;
+    let guard = 0;
+    while (players[next]?.bankrupt && guard < 20) { next = (next + 1) % players.length; guard++; }
+    setTurn(next);
+  }
+
+  function handleTile(tileIndex) {
+    const tile = boardTiles[tileIndex];
+    const p = players[turn];
+    if (!tile || !p) return;
+
+    if (tile.type === "start") { addLog(`${p.name} relaxes at START.`); return; }
+    if (tile.type === "free") { addLog(`${p.name} takes a break at ${tile.label}.`); return; }
+    if (tile.type === "timeout") { addLog(`${p.name} is just visiting Time‑Out.`); return; }
+    if (tile.type === "go_to_timeout") { addLog(`${p.name} got sent to Time‑Out!`); api.goToTimeout(); return; }
+
+    if (tile.type === "chest" || tile.type === "adventure") {
+      const pile = tile.type === "chest" ? chestCards : adventureCards;
+      const card = pile[randInt(0, pile.length - 1)];
+      setShowCard({ kind: tile.type, text: card.text });
+      setPlayers((prev) => prev.map((pp, idx) => (idx === turn ? (card.effect(pp, api) ?? pp) : pp)));
+      addLog(`${p.name} drew a card: ${card.text}`);
+      return;
+    }
+
+    if (tile.type === "property") {
+      const record = owned[tile.key];
+      if (!record) { setBuyPrompt({ tileIndex }); return; }
+      if (record.ownerId !== p.id) {
+        const rent = calcRent(tile, record.level);
+        setPlayers((prev) => prev.map((pp, idx) => (idx === turn ? { ...pp, cash: pp.cash - rent } : pp)));
+        setPlayers((prev) => prev.map((pp) => (pp.id === record.ownerId ? { ...pp, cash: pp.cash + rent } : pp)));
+        addLog(`${p.name} paid $${rent} to ${players.find((x) => x.id === record.ownerId)?.name || "someone"}.`);
+      } else {
+        const cost = Math.round(tile.price / 2);
+        if (currentPlayer.cash >= cost && (owned[tile.key].level ?? 0) < 3) {
+          setOwned((prev) => ({ ...prev, [tile.key]: { ...prev[tile.key], level: (prev[tile.key].level || 0) + 1 } }));
+          setPlayers((prev) => prev.map((pp, idx) => (idx === turn ? { ...pp, cash: pp.cash - cost } : pp)));
+          addLog(`${p.name} upgraded ${tile.label}. (-$${cost})`);
+        } else {
+          addLog(`${p.name} owns this, but can't upgrade now.`);
+        }
+      }
+    }
+  }
+
+  function buyProperty(tileIndex) {
+    const tile = boardTiles[tileIndex];
+    const p = players[turn];
+    if (!tile || tile.type !== "property" || !p) return;
+    if (p.cash >= tile.price) {
+      setPlayers((prev) => prev.map((pp, idx) => (idx === turn ? { ...pp, cash: pp.cash - tile.price } : pp)));
+      setOwned((prev) => ({ ...prev, [tile.key]: { ownerId: p.id, level: 0 } }));
+      addLog(`${p.name} bought ${tile.label} for $${tile.price}!`);
+    } else { addLog(`${p.name} doesn't have enough to buy ${tile.label}.`); }
+    setBuyPrompt(null);
+  }
+  const skipBuy = () => setBuyPrompt(null);
+
+  function payTimeoutAndLeave() {
+    const p = players[turn];
+    if (!p?.inTimeout) return;
+    if (p.cash >= 25) {
+      setPlayers((prev) => prev.map((pp, idx) => (idx === turn ? { ...pp, cash: pp.cash - 25, inTimeout: false, timeoutTurns: 0 } : pp)));
+      addLog(`${p.name} paid $25 and left Time‑Out.`);
+    } else { addLog(`${p.name} can't afford to leave Time‑Out this turn.`); }
+  }
+
+  function useTimeoutTurn() {
+    setPlayers((prev) => prev.map((pp, idx) => {
+      if (idx !== turn) return pp;
+      const remaining = Math.max(0, (pp.timeoutTurns || 0) - 1);
+      const out = remaining === 0;
+      return { ...pp, timeoutTurns: remaining, inTimeout: !out };
+    }));
+    addLog(`${players[turn].name} waits in Time‑Out.`);
+  }
+
+  function checkBankruptcy() { setPlayers((prev) => prev.map((p) => (p.cash < -50 ? { ...p, bankrupt: true } : p))); }
+
+  // Auto-turn for bots
+  React.useEffect(() => {
+    if (!started) return;
+    const p = players[turn];
+    if (!p || p.bankrupt) { endTurn(); return; }
+    if (p.inTimeout || !p.isBot) return;
+    const delay = setTimeout(() => {
+      rollDiceAndMove();
+      setTimeout(() => {
+        const tile = boardTiles[players[turn].pos];
+        if (tile?.type === "property" && !owned[tile.key]) {
+          if (players[turn].cash >= tile.price && Math.random() < 0.65) { buyProperty(players[turn].pos); } else { skipBuy(); }
+        }
+        checkBankruptcy();
+        endTurn();
+      }, 850);
+    }, 700);
+    return () => clearTimeout(delay);
+  }, [turn, players, started]);
+
+  // Lobby helpers
+  function addLobbyPlayer(isBot = false) {
+    const n = lobby.length + 1;
+    const emojis = ["🦊", "🐢", "🐼", "🐙", "🐧", "🐯", "🦄", "🐸", "🐻", "🐨"];
+    setLobby((prev) => ([...prev, { name: `Player ${n}`, emoji: emojis[(n - 1) % emojis.length], color: randomBright(), isBot }]));
+  }
+  const randomBright = () => `hsl(${Math.floor(Math.random() * 360)} 80% 50%)`;
+  function startGame() {
+    if (lobby.length < 1) return;
+    const initial = lobby.map((p, i) => ({ id: `P${i + 1}`, name: p.name.trim() || `Player ${i + 1}`, emoji: p.emoji || "😀", color: p.color || randomBright(), pos: 0, cash: 250, inTimeout: false, timeoutTurns: 0, bankrupt: false, isBot: p.isBot }));
+    setPlayers(initial); setTurn(0); setStarted(true); setLog(["Game started! Roll the dice."]); setEaster(false);
+  }
+
+  return (
+    <div className="min-h-screen w-full bg-[radial-gradient(1000px_600px_at_-10%_-10%,#c7d2fe,transparent),radial-gradient(900px_600px_at_110%_110%,#bbf7d0,transparent)] p-4 md:p-6">
+      <div className="max-w-6xl mx-auto">
+        <header className="flex items-center justify-between mb-4">
+          <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight text-slate-800 flex items-center gap-2">
+            <Sparkles className="w-6 h-6" /> Palisades Properties <span className="text-sm md:text-base align-top ml-2">(Tenafly · Cresskill · Englewood)</span>
+          </h1>
+          {!started && (<div className="text-slate-600 text-sm md:text-base">Pick your name & character, then Start.</div>)}
+        </header>
+
+        {!started ? (
+          <Lobby lobby={lobby} setLobby={setLobby} onAdd={() => addLobbyPlayer(false)} onAddBot={() => addLobbyPlayer(true)} onStart={startGame} />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+            <Board players={players} turn={turn} owned={owned} />
+
+            <div className="space-y-4">
+              <PlayerPanel players={players} turn={turn} />
+              <div className="bg-white/80 backdrop-blur rounded-2xl shadow-xl p-4">
+                <h3 className="font-semibold mb-2">Actions</h3>
+                {!players[turn]?.bankrupt ? (
+                  players[turn]?.inTimeout ? (
+                    <div className="flex items-center gap-2">
+                      <button onClick={payTimeoutAndLeave} className="px-3 py-2 rounded-xl bg-emerald-500 text-white font-semibold">Pay $25 & Leave</button>
+                      <button onClick={() => { useTimeoutTurn(); endTurn(); }} className="px-3 py-2 rounded-xl bg-slate-700 text-white">Wait this turn</button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button onClick={rollDiceAndMove} disabled={rolling} className="px-3 py-2 rounded-xl bg-indigo-600 text-white font-semibold flex items-center gap-2"><Play className="w-4 h-4" /> Roll & Move</button>
+                      <Dice faces={dice} />
+                      <button onClick={() => { checkBankruptcy(); endTurn(); }} className="px-3 py-2 rounded-xl bg-slate-700 text-white">End Turn</button>
+                    </div>
+                  )
+                ) : (<div className="text-sm text-slate-600">{players[turn]?.name} is bankrupt. Skipping…</div>)}
+              </div>
+
+              <div className="bg-white/80 backdrop-blur rounded-2xl shadow p-4 max-h-[320px] overflow-auto">
+                <h3 className="font-semibold mb-2">Game Log</h3>
+                <ul className="space-y-1 text-sm text-slate-700">{log.map((l, i) => (<li key={i}>• {l}</li>))}</ul>
+              </div>
+
+              <Legend />
+            </div>
+          </div>
+        )}
+
+        {/* Card popup */}
+        <AnimatePresence>
+          {showCard && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/30 backdrop-blur-sm grid place-items-center p-4">
+              <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-white max-w-md w-full rounded-2xl shadow-xl p-6">
+                <div className="text-xs uppercase tracking-wider text-slate-500 mb-1">{showCard.kind === "chest" ? "Neighborhood Chest" : "Adventure Card"}</div>
+                <div className="text-lg font-bold mb-4">{showCard.text}</div>
+                <button onClick={() => setShowCard(null)} className="px-3 py-2 rounded-xl bg-indigo-600 text-white font-semibold">OK</button>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Buy prompt */}
+        <AnimatePresence>
+          {buyPrompt && (() => { const tile = boardTiles[buyPrompt.tileIndex]; return (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/30 backdrop-blur-sm grid place-items-center p-4">
+              <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }} className="bg-white max-w-md w-full rounded-2xl shadow-xl p-6">
+                <div className="text-xs uppercase tracking-wider text-slate-500 mb-1">Unowned Property</div>
+                <div className="text-lg font-bold">{tile.label}</div>
+                <div className="text-sm text-slate-600 mb-4">Price: ${tile.price} · Base Rent: ${tile.baseRent}</div>
+                <div className="flex gap-2">
+                  <button onClick={() => buyProperty(buyPrompt.tileIndex)} className="px-3 py-2 rounded-xl bg-emerald-500 text-white font-semibold">Buy</button>
+                  <button onClick={() => setBuyPrompt(null)} className="px-3 py-2 rounded-xl bg-slate-700 text-white">Skip</button>
+                </div>
+              </motion.div>
+            </motion.div>
+          ); })()}
+        </AnimatePresence>
+
+        {/* Easter Egg – doubles */}
+        <AnimatePresence>
+          {easter && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 bg-black/30 grid place-items-center p-4">
+              <motion.div initial={{ y: 30, scale: 0.95 }} animate={{ y: 0, scale: 1 }} exit={{ y: 10, scale: 0.98 }} className="bg-gradient-to-br from-yellow-50 to-amber-100 border border-amber-300 max-w-md w-full rounded-2xl shadow-2xl p-6 text-center">
+                <div className="flex items-center justify-center gap-2 text-2xl font-black text-amber-800"><PartyPopper className="w-7 h-7" /> Adam is great! <PartyPopper className="w-7 h-7" /></div>
+                <p className="mt-2 text-amber-900">You rolled a double! 🎲🎲</p>
+                <button onClick={() => setEaster(false)} className="mt-4 px-4 py-2 rounded-xl bg-amber-600 text-white font-semibold">Awesome!</button>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+// ========================= SUB‑COMPONENTS
+function Lobby({ lobby, setLobby, onAdd, onAddBot, onStart }) {
+  return (
+    <div className="grid md:grid-cols-2 gap-4">
+      <div className="bg-white/80 backdrop-blur rounded-2xl shadow p-4">
+        <h2 className="font-bold text-lg mb-2 flex items-center gap-2"><Users className="w-5 h-5" /> Players</h2>
+        <div className="space-y-3">
+          {lobby.map((p, i) => (
+            <div key={i} className="flex items-center gap-3 bg-slate-50 rounded-xl p-3">
+              <span className="text-2xl" role="img" aria-label="token">{p.emoji}</span>
+              <input value={p.name} onChange={(e) => setLobby(lobby.map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))} className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2" />
+              <input value={p.emoji} onChange={(e) => setLobby(lobby.map((x, idx) => idx === i ? { ...x, emoji: e.target.value } : x))} className="w-20 text-center bg-white border border-slate-200 rounded-lg px-2 py-2" />
+              <input value={p.color} onChange={(e) => setLobby(lobby.map((x, idx) => idx === i ? { ...x, color: e.target.value } : x))} className="w-32 bg-white border border-slate-200 rounded-lg px-2 py-2" />
+              {p.isBot && <span title="Bot" className="ml-1"><Bot className="w-4 h-4 text-slate-500" /></span>}
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2 mt-3">
+          <button onClick={onAdd} className="px-3 py-2 rounded-xl bg-indigo-600 text-white font-semibold">Add Player</button>
+          <button onClick={onAddBot} className="px-3 py-2 rounded-xl bg-slate-800 text-white flex items-center gap-2"><Bot className="w-4 h-4" /> Add Bot</button>
+        </div>
+      </div>
+      <div className="bg-white/80 backdrop-blur rounded-2xl shadow p-4">
+        <h2 className="font-bold text-lg mb-2">How to Play</h2>
+        <ul className="list-disc ml-5 space-y-2 text-slate-700">
+          <li>Roll the dice, move around the square track, and buy properties in Tenafly, Cresskill, and Englewood.</li>
+          <li>Land on someone else’s spot? Pay their rent. Land on yours? Upgrade it up to Level 3 for more rent.</li>
+          <li>Pass START to collect an allowance. Draw Adventure/Neighborhood cards for surprises.</li>
+          <li>Got sent to Time‑Out? Pay to leave or wait a couple of turns.</li>
+        </ul>
+        <div className="mt-4">
+          <button onClick={onStart} className="px-4 py-3 rounded-2xl bg-emerald-500 text-white font-extrabold text-lg">Start Game</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Board({ players, turn, owned }) {
+  const tiles = boardTiles;
+  const size = SIDE; // 5
+
+  return (
+    <div className="bg-white/80 backdrop-blur rounded-3xl shadow-2xl p-4">
+      <h2 className="font-bold mb-3">Board</h2>
+      <div className="relative mx-auto aspect-square max-w-[640px] rounded-3xl p-3 bg-[conic-gradient(at_30%_30%,#ffffff,#f8fafc_30%,#eef2ff_60%,#ffffff)] border-4 border-slate-300 shadow-inner">
+        {/* Center logo panel */}
+        <div className="absolute left-[20%] top-[20%] w-[60%] h-[60%] grid place-items-center rounded-2xl bg-gradient-to-br from-indigo-50 to-emerald-50 border border-slate-200">
+          <div className="text-center">
+            <div className="text-xl font-black tracking-wide">PALISADES</div>
+            <div className="text-sm font-bold text-slate-600">PROPERTIES</div>
+            <div className="text-[10px] text-slate-500 mt-1">Tenafly • Cresskill • Englewood</div>
+          </div>
+        </div>
+
+        {/* Perimeter tiles */}
+        {tiles.map((t, i) => {
+          const { x, y, rot } = indexToXY(i);
+          const left = `${(x / (size - 1)) * 100}%`;
+          const top = `${(y / (size - 1)) * 100}%`;
+          return (
+            <div key={t.key} className="absolute w-[18%] h-[18%]" style={{ left: `calc(${left} - 9%)`, top: `calc(${top} - 9%)` }}>
+              <Tile t={t} i={i} players={players} owned={owned} rotation={rot} />
+            </div>
+          );
+        })}
+
+        {/* Player tokens – animated to the tile position */}
+        {players.filter((p) => !p.bankrupt).map((p, idx) => {
+          const { x, y } = indexToXY(p.pos);
+          const left = (x / (size - 1)) * 100;
+          const top = (y / (size - 1)) * 100;
+          return (
+            <motion.div key={p.id} className="absolute" animate={{ left: `calc(${left}% - 3%)`, top: `calc(${top}% - 3%)` }} transition={{ type: "spring", stiffness: 200, damping: 20 }}>
+              <div title={`${p.name}`} className={`text-2xl drop-shadow ${idx === turn ? "ring-2 ring-offset-2 ring-indigo-400 rounded-full" : ""}`}>{p.emoji}</div>
+            </motion.div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Tile({ t, i, players, owned, rotation }) {
+  const owners = owned[t.key];
+  const owner = players.find((p) => p.id === owners?.ownerId);
+  const isProperty = t.type === "property";
+  const rent = isProperty ? calcRent(t, owners?.level || 0) : 0;
+
+  return (
+    <div className="relative w-full h-full">
+      <div className="absolute inset-0 origin-center" style={{ transform: `rotate(${rotation}deg)` }}>
+        <div className="relative w-full h-full bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden">
+          {isProperty && <div className="h-3" style={{ background: t.color }} />}
+          <div className="p-2">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">{labelForType(t)}</div>
+            <div className="font-semibold leading-tight text-xs line-clamp-2">{t.label}</div>
+            {isProperty && (
+              <div className="mt-1 text-[11px] text-slate-600">
+                <div>Price ${t.price} · Rent ${rent}</div>
+                {owner && (<div className="mt-0.5">Owner: <span className="font-bold" style={{ color: owner.color }}>{owner.name}</span> {owners?.level ? `· Lv ${owners.level}` : null}</div>)}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function labelForType(t) {
+  switch (t.type) {
+    case "start": return "Start";
+    case "property": return "Property";
+    case "chest": return "Chest";
+    case "adventure": return "Adventure";
+    case "free": return "Free";
+    case "timeout": return "Time‑Out";
+    case "go_to_timeout": return "Go";
+    default: return "";
+  }
+}
+
+function PlayerPanel({ players, turn }) {
+  return (
+    <div className="bg-white/80 backdrop-blur rounded-2xl shadow p-4">
+      <h3 className="font-semibold mb-2">Players</h3>
+      <div className="space-y-2">
+        {players.map((p, i) => (
+          <div key={p.id} className={`flex items-center justify-between rounded-xl p-2 ${i === turn ? "ring-2 ring-indigo-400" : ""}`} style={{ background: i === turn ? "#eef2ff" : "#f8fafc" }}>
+            <div className="flex items-center gap-2">
+              <span className="text-xl" role="img" aria-label="token">{p.emoji}</span>
+              <div>
+                <div className="font-bold" style={{ color: p.color }}>{p.name}</div>
+                <div className="text-xs text-slate-600">{p.bankrupt ? "Bankrupt" : p.inTimeout ? `In Time‑Out (${p.timeoutTurns})` : "Ready"}</div>
+              </div>
+            </div>
+            <div className="font-mono text-slate-800">${p.cash}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Dice({ faces }) {
+  const [a, b] = faces; const A = DICE_ICONS[a - 1]; const B = DICE_ICONS[b - 1];
+  return (
+    <div className="flex items-center gap-2">
+      <div className="p-2 bg-white border rounded-xl shadow-sm"><A className="w-6 h-6" /></div>
+      <div className="p-2 bg-white border rounded-xl shadow-sm"><B className="w-6 h-6" /></div>
+    </div>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="bg-white/80 backdrop-blur rounded-2xl shadow p-4">
+      <h3 className="font-semibold mb-2">Legend & Tips</h3>
+      <ul className="text-sm text-slate-700 space-y-1">
+        <li><span className="inline-block w-3 h-3 rounded align-middle mr-2" style={{ background: GROUPS.Blue }} /> Tenafly spots</li>
+        <li><span className="inline-block w-3 h-3 rounded align-middle mr-2" style={{ background: GROUPS.Green }} /> Cresskill spots</li>
+        <li><span className="inline-block w-3 h-3 rounded align-middle mr-2" style={{ background: GROUPS.Red }} /> Englewood spots</li>
+        <li><span className="inline-block w-3 h-3 rounded align-middle mr-2" style={{ background: GROUPS.Cyan }} /> Nature/Museums</li>
+        <li className="mt-2">KID TIP: Add more restaurants or theaters by copying a property and changing the label.</li>
+      </ul>
+    </div>
+  );
+}
